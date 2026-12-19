@@ -4,8 +4,15 @@
     <TargetFramework>netstandard2.0</TargetFramework>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <!-- build-sourcegenerator.ps1 overrides this with the version it just built, so the
+         smoke test exercises the new package instead of silently pulling an old one from
+         nuget.org. Keep the default in step with <Version> in src\Directory.build.props. -->
+    <CodegenCSVersion Condition="'$(CodegenCSVersion)' == ''">4.0.0</CodegenCSVersion>
+  </PropertyGroup>
+
   <ItemGroup>
-    <PackageReference Include="CodegenCS.SourceGenerator" Version="3.5.2" />
+    <PackageReference Include="CodegenCS.SourceGenerator" Version="$(CodegenCSVersion)" />
   </ItemGroup>
 
   <!-- 

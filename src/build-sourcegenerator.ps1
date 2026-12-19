@@ -22,8 +22,24 @@ try {
 Remove-Item -Recurse -Force -ErrorAction Ignore "$env:HOMEDRIVE$env:HOMEPATH\.nuget\packages\codegencs.sourcegenerator"
 # CompilerServer: server failed - server rejected the request due to analyzer / generator issues 'analyzer assembly '<source>\CodegenCS\src\SourceGenerator\CodegenCS.SourceGenerator\bin\Release\netstandard2.0\CodegenCS.SourceGenerator.dll' 
 # has MVID '<someguid>' but loaded assembly 'C:\Users\<user>\AppData\Local\Temp\VBCSCompiler\AnalyzerAssemblyLoader\<randompath>\CodegenCS.SourceGenerator.dll' has MVID '<otherguid>'' - SampleProjectWithSourceGenerator (netstandard2.0)
-gci $env:TEMP -r -filter CodegenCS.SourceGenerator.dll -ErrorAction Ignore | Remove-Item -Force -Recurse -ErrorAction Ignore
-gci "$($env:TEMP)\VBCSCompiler\AnalyzerAssemblyLoader" -r -ErrorAction Ignore | Remove-Item -Force -Recurse -ErrorAction Ignore
+# The compiler server keeps analyzers loaded between builds, so it has to go first -
+# otherwise it serves the previous generator from memory no matter what we delete.
+& dotnet build-server shutdown *> $null
+
+# Roslyn shadow-copies analyzers before loading them. The folder was
+# VBCSCompiler\AnalyzerAssemblyLoader on older SDKs and is
+# VBCSCompiler\AnalyzerPathResolver\v1\shadow on current ones, so clear both - the old
+# path alone silently stopped matching anything, leaving stale generators behind.
+# Delete whole shadow folders rather than just CodegenCS.SourceGenerator.dll: removing the
+# generator but leaving its siblings lets Roslyn refresh one and not the others, which
+# produces a mismatched set.
+foreach ($shadowRoot in @("$($env:TEMP)\VBCSCompiler\AnalyzerAssemblyLoader",
+                          "$($env:TEMP)\VBCSCompiler\AnalyzerPathResolver")) {
+    if (Test-Path $shadowRoot) {
+        Write-Host "Clearing analyzer shadow cache: $shadowRoot" -ForegroundColor DarkGray
+        Remove-Item $shadowRoot -Recurse -Force -ErrorAction Ignore
+    }
+}
 
 if (-not $PSBoundParameters.ContainsKey('configuration'))
 {
@@ -92,9 +108,13 @@ if (Test-Path $7z) {
 
 
 #dotnet clean ..\Samples\SourceGenerator1\SourceGenerator1.csproj
-Invoke-DotnetRestore -Project "..\Samples\SourceGenerator1\SourceGenerator1.csproj" -Configuration $configuration
+# Pin the sample to the package we just built. Without this it used whatever version its
+# csproj happened to hardcode, so the smoke test silently validated an OLD generator
+# downloaded from nuget.org instead of the one under test.
+$sampleArgs = @("/p:CodegenCSVersion=$version", "/p:Configuration=$configuration")
+Invoke-DotnetRestore -Project "..\Samples\SourceGenerator1\SourceGenerator1.csproj" -Configuration $configuration -AdditionalArguments @("/p:CodegenCSVersion=$version")
 Invoke-MSBuildProject -Project "..\Samples\SourceGenerator1\SourceGenerator1.csproj" `
-                      -Arguments @("/t:Rebuild", "/p:Configuration=$configuration", "/verbosity:normal") `
+                      -Arguments (@("/t:Rebuild") + $sampleArgs + @("/verbosity:normal")) `
                       -BuildEnvironment $BuildEnvironment
 
 Write-Host "------------" -ForegroundColor Yellow

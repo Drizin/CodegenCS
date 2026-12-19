@@ -202,7 +202,8 @@ function Invoke-DotnetRestore {
     param(
         [Parameter(Mandatory)][string]$Project,
         [Parameter(Mandatory)][string]$Configuration,
-        [string]$TargetFrameworks
+        [string]$TargetFrameworks,
+        [string[]]$AdditionalArguments = @()
     )
 
     $previousTargetFrameworks = $env:TargetFrameworks
@@ -210,7 +211,9 @@ function Invoke-DotnetRestore {
         if ($PSBoundParameters.ContainsKey('TargetFrameworks') -and $TargetFrameworks) {
             $env:TargetFrameworks = $TargetFrameworks
         }
-        & dotnet restore $Project "/p:Configuration=$Configuration"
+        # Restore must see the same properties as the build when they select dependencies -
+        # e.g. /p:CodegenCSVersion, which picks the PackageReference version in the samples.
+        & dotnet restore $Project "/p:Configuration=$Configuration" @AdditionalArguments
         if ($LASTEXITCODE -ne 0) {
             throw "Restore of '$Project' failed with exit code $LASTEXITCODE."
         }

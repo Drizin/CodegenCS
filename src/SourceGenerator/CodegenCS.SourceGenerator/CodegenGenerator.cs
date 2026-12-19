@@ -1,6 +1,7 @@
 ﻿#pragma warning disable RS1035 // Do not use APIs banned for analyzers
 using CodegenCS.DotNet;
 using CodegenCS.Runtime;
+using CodegenCS.Runtime.Reflection;
 using CodegenCS.Utils;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -89,6 +90,8 @@ namespace CodegenCS.CodeGenerator
                     //TODO: CodegenCS.Runtime.VisualStudio should multitarget to netstandard
                     //_codegenExecutionContext = new VSExecutionContext(template.Path, projectPath, solutionPath);
                     _codegenExecutionContext = new ExecutionContext(template.Path, _executionFolder);
+
+                    EnsureAssemblyResolverRegistered();
 
                     try
                     {
@@ -181,6 +184,69 @@ namespace CodegenCS.CodeGenerator
             builderResult = await builder.ExecuteAsync();
 
             return builderResult;
+        }
+
+        private static int _assemblyResolverRegistered;
+
+        /// <summary>
+        /// Redirects assembly loads for the compiled template to the CodegenCS assemblies that
+        /// are already loaded in this process.
+        /// </summary>
+        /// <remarks>
+        /// TemplateLauncher loads the compiled template with Assembly.LoadFile, which on .NET Core
+        /// creates an ISOLATED load context. That context cannot see the CodegenCS assemblies that
+        /// Roslyn loaded into its analyzer context, so a template whose Main() takes an
+        /// ICodegenOutputFile or ICodegenContext (i.e. anything from CodegenCS.Core) failed with
+        /// "Could not load file or assembly 'CodegenCS.Core, Version=..., PublicKeyToken=...'.
+        /// The system cannot find the file specified." - while a template using only BCL types in
+        /// its signature worked, which is why Template1.csx passed and Template2/3.csx did not.
+        ///
+        /// CodegenCS.MSBuild's CodegenBuildTask already does exactly this (refs #34); the source
+        /// generator was simply never given the same treatment.
+        ///
+        /// The loaded-assembly list is rebuilt on every resolve rather than captured once, so a
+        /// long-lived compiler server that loads more assemblies between compilations still
+        /// resolves correctly.
+        /// </remarks>
+        private static void EnsureAssemblyResolverRegistered()
+        {
+            if (System.Threading.Interlocked.Exchange(ref _assemblyResolverRegistered, 1) != 0)
+                return;
+
+            AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
+            {
+                var loadedAssemblies = AppDomain.CurrentDomain.GetAssemblies()
+                    .Where(asm => !asm.IsDynamic)
+                    .Select(asm => new LoadedAssemblyInfo()
+                    {
+                        Assembly = asm,
+                        Name = asm.GetName().Name,
+                        Version = asm.GetName().Version
+                    }).ToList();
+
+                var searchPaths = new List<string>()
+                {
+                    SafeGetAssemblyFolder(typeof(TemplateLauncher.TemplateLauncher).Assembly),
+                    SafeGetAssemblyFolder(Assembly.GetExecutingAssembly()),
+                }.Where(path => !string.IsNullOrEmpty(path)).Distinct().ToList();
+
+                return new AssembliesLoader(loadedAssemblies, null, searchPaths).AssemblyResolve(sender, args);
+            };
+        }
+
+        /// <summary>Location is empty for assemblies loaded from memory, so guard against that.</summary>
+        private static string SafeGetAssemblyFolder(Assembly assembly)
+        {
+            try
+            {
+                if (assembly == null || string.IsNullOrEmpty(assembly.Location))
+                    return null;
+                return Path.GetDirectoryName(assembly.Location);
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         async Task<int> RunTemplateAsync(string templateItemPath, string templateDll, string defaultOutputFile, string outputType)
