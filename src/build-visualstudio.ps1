@@ -72,13 +72,40 @@ try {
 	# The VSIX projects themselves - Visual Studio MSBuild only.
 	$vsixProjects = @(
 		@{ Project = ".\VisualStudio\VS2022Extension\VS2022Extension.csproj"; Vsix = ".\VisualStudio\VS2022Extension\bin\$configuration\CodegenCS.VisualStudio.VS2022Extension.vsix" }
-		@{ Project = ".\VisualStudio\VS2019Extension\VS2019Extension.csproj"; Vsix = ".\VisualStudio\VS2019Extension\bin\$configuration\CodegenCS.VisualStudio.VS2019Extension.vsix" }
 	)
 
+	# The "Compatibility Edition" targets VS 16-17 (its manifest says [16.0, 18.0)) and pins
+	# Microsoft.VSSDK.BuildTools 16.11.69. Built with Visual Studio 18+ its schema validator
+	# cannot resolve its own XSD and every element is reported as undeclared:
+	#   VSSDK1062: The 'http://schemas.microsoft.com/developer/vsx-schema/2011:Dependencies'
+	#   element is not declared.
+	# The generated manifest is in fact well formed and identical in shape to the VS2022 one,
+	# which validates fine under the same MSBuild - the only difference is the pinned VSSDK.
+	# So build it only where it is supported, instead of pretending it works.
+	# NOTE: this project needs real maintenance regardless - its manifest still lists File
+	# assets under ..\..\Core\CodegenCS\bin\Debug\net472\ (the libraries are netstandard2.0
+	# only now, so that folder does not exist) pinned to CodegenCS 3.5.0 with the debug key.
+	if ($BuildEnvironment.VsVersion -and $BuildEnvironment.VsVersion.Major -lt 18) {
+		$vsixProjects += @{ Project = ".\VisualStudio\VS2019Extension\VS2019Extension.csproj"; Vsix = ".\VisualStudio\VS2019Extension\bin\$configuration\CodegenCS.VisualStudio.VS2019Extension.vsix" }
+	} else {
+		Write-Host "Skipping the VS2019 Compatibility Edition: it pins Microsoft.VSSDK.BuildTools 16.11.69 and targets VS [16.0, 18.0), but the only Visual Studio here is $($BuildEnvironment.VsDisplayName) (v$($BuildEnvironment.VsVersion)). Build it from VS 2019/2022, or retire it." -ForegroundColor Yellow
+	}
+
 	foreach ($vsix in $vsixProjects) {
+		# Restore with Visual Studio's MSBuild, NOT 'dotnet restore'. These are legacy
+		# (non-SDK) projects, and a dotnet restore writes assets that VS's
+		# Microsoft.NuGet.targets then resolves down the old ResolveNuGetPackageAssets path,
+		# which fails - "error : Your project file doesn't list 'win' as a RuntimeIdentifier"
+		# on VS2022Extension and "VSSDK1062: ... 'Dependencies' element is not declared" on
+		# VS2019Extension. Restoring with the same engine that builds them resolves both; no
+		# csproj or vsixmanifest changes are needed.
+		#
 		# NOTE: the VS2019 restore used to point at ".\VisualStudio\VS2022Extension\VS2019Extension.csproj",
 		# a path that does not exist, and its result was never checked.
-		Invoke-DotnetRestore -Project $vsix.Project -Configuration $configuration
+		Invoke-MSBuildProject -Project $vsix.Project `
+							  -Arguments @("/t:Restore", "/p:Configuration=$configuration") `
+							  -Engine VisualStudio `
+							  -BuildEnvironment $BuildEnvironment
 
 		Invoke-MSBuildProject -Project $vsix.Project `
 							  -Arguments @("/t:Build", "/p:Configuration=$configuration") `

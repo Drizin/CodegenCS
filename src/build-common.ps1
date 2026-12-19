@@ -64,6 +64,8 @@ function Get-BuildEnvironment {
     $netFrameworkRefPath = "${Env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.2"
     $canBuildNetFramework = $hasNetFramework -and (Test-Path $netFrameworkRefPath)
 
+    $vs = Find-VisualStudioMSBuild
+
     [pscustomobject]@{
         HasDotnet              = [bool]$dotnetCommand
         DotnetSdkMajors        = $sdkMajors
@@ -71,7 +73,9 @@ function Get-BuildEnvironment {
         NewestDotnetRuntime    = $(if ($runtimeMajors.Count -gt 0) { $runtimeMajors[0] } else { $null })
         HasNetFramework        = $hasNetFramework
         CanBuildNetFramework   = $canBuildNetFramework
-        VsMSBuildPath          = Find-VisualStudioMSBuild
+        VsMSBuildPath          = $(if ($vs) { $vs.Path } else { $null })
+        VsVersion              = $(if ($vs) { $vs.Version } else { $null })
+        VsDisplayName          = $(if ($vs) { $vs.DisplayName } else { $null })
         ActiveDotnetReleases   = $script:ActiveDotnetReleases
     } | Add-Member -MemberType ScriptProperty -Name HasVsMSBuild -Value { [bool]$this.VsMSBuildPath } -PassThru
 }
@@ -88,6 +92,59 @@ function Find-VisualStudioMSBuild {
     [CmdletBinding()]
     param()
 
+    # Ask vswhere first - it knows about layouts no hardcoded list can keep up with.
+    #
+    #  -prerelease is REQUIRED: without it vswhere silently ignores prerelease channels, so
+    #   an Insiders install (e.g. "Visual Studio Professional 2026" under
+    #   ...\Microsoft Visual Studio\18\Insiders) looks like no Visual Studio at all and
+    #   every VS-only step gets skipped.
+    #  Filtering on productId is what actually separates Visual Studio from other shells
+    #   that install on the VS platform: SQL Server Management Studio registers as an
+    #   instance, declares Microsoft.Component.MSBuild, and ships an MSBuild.exe - but has
+    #   no VSSDK or WebApplication targets, so building our VSIX/web projects with it fails.
+    #   '-requires Microsoft.Component.MSBuild' does NOT exclude it.
+    $vswhere = "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $wanted = @(
+            'Microsoft.VisualStudio.Product.Enterprise'
+            'Microsoft.VisualStudio.Product.Professional'
+            'Microsoft.VisualStudio.Product.Community'
+            'Microsoft.VisualStudio.Product.BuildTools'
+        )
+        $json = & $vswhere -all -prerelease -products * -format json 2>$null
+        if ($LASTEXITCODE -eq 0 -and $json) {
+            # Two Windows PowerShell 5.1 quirks to get past before the data is usable:
+            #  - vswhere returns the document as a string[], so join it first.
+            #  - 5.1 emits a parsed JSON array as ONE wrapped pipeline item, where 7
+            #    enumerates it. '| ForEach-Object { $_ }' unwraps it the same way in both,
+            #    whereas @(... | ConvertFrom-Json) counts 1 instance under 5.1 and 2 under 7.
+            $instances = @(($json -join [Environment]::NewLine) | ConvertFrom-Json | ForEach-Object { $_ }) |
+                Where-Object { $wanted -contains $_.productId } |
+                # Prefer a released install over a prerelease one, then the newest.
+                Sort-Object @{ Expression = { [bool]$_.isPrerelease } },
+                            @{ Expression = { try { [version]$_.installationVersion } catch { [version]'0.0' } }; Descending = $true }
+            foreach ($instance in $instances) {
+                $exe = Join-Path $instance.installationPath 'MSBuild\Current\Bin\MSBuild.exe'
+                if (-not (Test-Path $exe)) {
+                    # Older layouts put it under a numbered folder (15.0, 14.0, ...).
+                    $exe = Get-ChildItem (Join-Path $instance.installationPath 'MSBuild') -Recurse -Filter 'MSBuild.exe' -ErrorAction SilentlyContinue |
+                           Where-Object { $_.FullName -notmatch '\\amd64\\' } |
+                           Select-Object -First 1 -ExpandProperty FullName
+                }
+                if ($exe) {
+                    $version = [version]'0.0'
+                    try { $version = [version]$instance.installationVersion } catch { }
+                    return [pscustomobject]@{
+                        Path        = $exe
+                        Version     = $version
+                        DisplayName = $instance.displayName
+                    }
+                }
+            }
+        }
+    }
+
+    # Fallback for machines without vswhere (VS 2017 and older, or a broken installer).
     $candidates = @(
         "$Env:ProgramFiles\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\msbuild.exe",
         "$Env:ProgramFiles\Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\msbuild.exe",
@@ -98,18 +155,18 @@ function Find-VisualStudioMSBuild {
         "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\2019\Community\MSBuild\Current\Bin\msbuild.exe",
         "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\2019\BuildTools\MSBuild\Current\Bin\msbuild.exe"
     )
-    $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if ($found) { return $found }
-
-    # -requires Microsoft.Component.MSBuild keeps us from picking up shells that register
-    # as a VS instance without shipping MSBuild (SQL Server Management Studio, for example).
-    $vswhere = "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    if (Test-Path $vswhere) {
-        $found = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild `
-                            -find "MSBuild\**\Bin\MSBuild.exe" |
-                 Where-Object { $_ -notmatch '\\amd64\\' } |
-                 Select-Object -First 1
-        if ($found) { return $found }
+    $fallback = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($fallback) {
+        # Infer the version from the install folder (...\2022\Professional\... -> 17.0).
+        $version = [version]'0.0'
+        if ($fallback -match '\\(\d{4})\\') {
+            switch ($Matches[1]) {
+                '2022' { $version = [version]'17.0' }
+                '2019' { $version = [version]'16.0' }
+                '2017' { $version = [version]'15.0' }
+            }
+        }
+        return [pscustomobject]@{ Path = $fallback; Version = $version; DisplayName = 'Visual Studio' }
     }
     return $null
 }
@@ -128,6 +185,7 @@ function Write-BuildEnvironment {
     Write-Host ("  .NET runtimes       : " + $(if ($BuildEnvironment.DotnetRuntimeMajors) { $BuildEnvironment.DotnetRuntimeMajors -join ', ' } else { '(none)' }))
     Write-Host ("  .NET Framework 4.7.2: " + $(if ($BuildEnvironment.CanBuildNetFramework) { 'yes (can build net472)' } elseif ($BuildEnvironment.HasNetFramework) { 'runtime only - no reference assemblies' } else { 'no' }))
     if ($BuildEnvironment.HasVsMSBuild) {
+        Write-Host ("  Visual Studio        : $($BuildEnvironment.VsDisplayName) (v$($BuildEnvironment.VsVersion))")
         Write-Host ("  Visual Studio MSBuild: " + $BuildEnvironment.VsMSBuildPath)
     } else {
         Write-Host "  Visual Studio MSBuild: not found - VSIX projects will be skipped" -ForegroundColor Yellow
