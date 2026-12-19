@@ -1,6 +1,7 @@
 [cmdletbinding()]
 param(
-    [Parameter(Mandatory=$False)][ValidateSet('Release','Debug')][string]$configuration
+    [Parameter(Mandatory=$False)][ValidateSet('Release','Debug')][string]$configuration,
+    [Parameter(Mandatory=$False)]$BuildEnvironment
 )
 
 $ErrorActionPreference="Stop"
@@ -12,11 +13,11 @@ $7z = "C:\Program Files\7-Zip\7z.exe"
 # Source Generator(CodegenCS.SourceGenerator)
 # How to run: .\build-sourcegenerator.ps1
 
-. $PSScriptRoot\build-include.ps1
+. $PSScriptRoot\build-common.ps1
+if (-not $BuildEnvironment) { $BuildEnvironment = Get-BuildEnvironment }
 
-$scriptpath = $MyInvocation.MyCommand.Path
-$dir = Split-Path $scriptpath
-Push-Location $dir
+Push-Location $PSScriptRoot
+try {
 
 Remove-Item -Recurse -Force -ErrorAction Ignore "$env:HOMEDRIVE$env:HOMEPATH\.nuget\packages\codegencs.sourcegenerator"
 # CompilerServer: server failed - server rejected the request due to analyzer / generator issues 'analyzer assembly '<source>\CodegenCS\src\SourceGenerator\CodegenCS.SourceGenerator\bin\Release\netstandard2.0\CodegenCS.SourceGenerator.dll' 
@@ -64,16 +65,18 @@ foreach ($snupkg in $snupkgs){
 
 
 
-dotnet restore .\SourceGenerator\CodegenCS.SourceGenerator\CodegenCS.SourceGenerator.csproj
-& $msbuild ".\SourceGenerator\CodegenCS.SourceGenerator\CodegenCS.SourceGenerator.csproj" `
-           /t:Restore /t:Build /t:Pack                                          `
-           /p:PackageOutputPath="..\..\packages-local\"      `
-           /p:Configuration=$configuration                                      `
-           /verbosity:minimal                                                   `
-           /p:IncludeSymbols=true                                  `
-           /p:ContinuousIntegrationBuild=true `
-
-if (! $?) { throw "msbuild failed" }
+Invoke-DotnetRestore -Project ".\SourceGenerator\CodegenCS.SourceGenerator\CodegenCS.SourceGenerator.csproj" -Configuration $configuration
+Invoke-MSBuildProject -Project ".\SourceGenerator\CodegenCS.SourceGenerator\CodegenCS.SourceGenerator.csproj" `
+                      -Arguments @(
+                          "/t:Build"
+                          "/t:Pack"
+                          "/p:PackageOutputPath=..\..\packages-local\"
+                          "/p:Configuration=$configuration"
+                          "/verbosity:minimal"
+                          "/p:IncludeSymbols=true"
+                          "/p:ContinuousIntegrationBuild=true"
+                      ) `
+                      -BuildEnvironment $BuildEnvironment
 
 if (Test-Path $nugetPE) { & $nugetPE ".\packages-local\CodegenCS.SourceGenerator.$version.nupkg" }
 if (Test-Path $7z) {
@@ -89,17 +92,17 @@ if (Test-Path $7z) {
 
 
 #dotnet clean ..\Samples\SourceGenerator1\SourceGenerator1.csproj
-dotnet restore ..\Samples\SourceGenerator1\SourceGenerator1.csproj
-& $msbuild "..\Samples\SourceGenerator1\SourceGenerator1.csproj" `
-           /t:Restore /t:Rebuild                                           `
-           /p:Configuration=$configuration                                      `
-           /verbosity:normal                                                   
-if (! $?) { throw "msbuild failed" }
+Invoke-DotnetRestore -Project "..\Samples\SourceGenerator1\SourceGenerator1.csproj" -Configuration $configuration
+Invoke-MSBuildProject -Project "..\Samples\SourceGenerator1\SourceGenerator1.csproj" `
+                      -Arguments @("/t:Rebuild", "/p:Configuration=$configuration", "/verbosity:normal") `
+                      -BuildEnvironment $BuildEnvironment
 
 Write-Host "------------" -ForegroundColor Yellow
 C:\ProgramData\chocolatey\lib\dnspyex\tools\dnSpy.Console.exe ..\Samples\SourceGenerator1\bin\$configuration\netstandard2.0\SourceGenerator1.dll -t MyFirstClass
 C:\ProgramData\chocolatey\lib\dnspyex\tools\dnSpy.Console.exe ..\Samples\SourceGenerator1\bin\$configuration\netstandard2.0\SourceGenerator1.dll -t AnotherSampleClass # should show some methods that were generated on the fly
 if (! $?) { throw "Template failed (classes were not added to the compilation)" }
 
-Pop-Location
+} finally {
+    Pop-Location
+}
 

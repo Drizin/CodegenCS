@@ -12,14 +12,18 @@
   <Choose>
     <When Condition="'$(Configuration)' == 'Debug'">
       <PropertyGroup>
-        <TargetFramework>net$(NETCoreAppMaximumVersion)</TargetFramework>
+        <!-- Conditional so the build scripts can supply the frameworks (as an environment
+             property - see Invoke-MSBuildProject in build-common.ps1). -->
+        <TargetFramework Condition="'$(TargetFramework)' == '' AND '$(TargetFrameworks)' == ''">net$(NETCoreAppMaximumVersion)</TargetFramework>
         <SignAssembly>True</SignAssembly>
         <AssemblyOriginatorKeyFile>..\..\debug.snk</AssemblyOriginatorKeyFile>
       </PropertyGroup>
     </When>
     <Otherwise>
       <PropertyGroup>
-        <TargetFrameworks>net472;net6.0;net7.0;net8.0</TargetFrameworks>
+        <!-- net472 is the "where applicable" leg: build.ps1 drops it when the machine has
+             no .NET Framework reference assemblies to build against. -->
+        <TargetFrameworks Condition="'$(TargetFrameworks)' == ''">net472;net10.0;net11.0</TargetFrameworks>
         <SignAssembly>True</SignAssembly>
         <AssemblyOriginatorKeyFile>..\..\release.snk</AssemblyOriginatorKeyFile>
       </PropertyGroup>

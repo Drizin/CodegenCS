@@ -10,33 +10,28 @@ param(
 
 if (-not $PSBoundParameters.ContainsKey('configuration'))
 {
+	# release.snk is gitignored, so only a maintainer who holds the signing key has it -
+	# for them Release is the sensible default, and a fresh clone gets Debug.
 	if (Test-Path "Release.snk") { $configuration = "Release"; } else { $configuration = "Debug"; }
 }
 Write-Host "Using configuration $configuration..." -ForegroundColor Yellow
 
 $ErrorActionPreference="Stop"
 
-$dotnetSdk = (& dotnet --list-sdks | %{ $_.Substring(0, $_.IndexOf(".")) } | Sort-Object Descending | Select-Object -First 1)
+# Functions only - nothing happens on dot-source. See build-common.ps1.
+. $PSScriptRoot\build-common.ps1
 
-$hasNet472 = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP' -Recurse |
-    Get-ItemProperty -name Version, Release -EA 0 |
-    Where-Object { $_.PSChildName -match '^(?!S)\p{L}'} |
-    Select-Object @{name = "NETFramework"; expression = {$_.PSChildName}}, Version, Release |
-    Where-Object { $_.NETFramework -eq "Full" -and $_.Release -gt 461814 }
+$buildEnv = Get-BuildEnvironment
+Write-BuildEnvironment $buildEnv
 
-if ($configuration -eq "Release") {
-    # dotnet-codegencs is released for multiple targets.
-    # other projects are all single-target
-    $dotnetcodegencsTargetFrameworks="net6.0;net7.0;net8.0"
-    if (-not $dotnetSdk -or -not $hasNet472) { throw "Can't find .NET or .NET Framework'" }
-} else {
-    # For debug use latest dotnet SDK or (if not found) use net472
-    if ($dotnetSdk) { 
-        $dotnetcodegencsTargetFrameworks = "net" + $dotnetSdk 
-    } elseif ($hasNet472) { 
-        $dotnetcodegencsTargetFrameworks = "net472" 
-    } else { throw "Can't find .NET or .NET Framework'" }
-}
+# Which frameworks to build. Release forces every in-support release and throws if the
+# machine can't cover them; Debug just uses whatever is installed. net472 is the "where
+# applicable" leg: the test project has one, dotnet-codegencs does not (a .NET tool can't
+# be packed for .NET Framework).
+$dotnetcodegencsTargetFrameworks = Get-TargetFrameworks -Configuration $configuration -BuildEnvironment $buildEnv
+$testsTargetFrameworks           = Get-TargetFrameworks -Configuration $configuration -BuildEnvironment $buildEnv -IncludeNetFramework
+Write-Host "Target frameworks - dotnet-codegencs: $dotnetcodegencsTargetFrameworks" -ForegroundColor Yellow
+Write-Host "Target frameworks - tests           : $testsTargetFrameworks" -ForegroundColor Yellow
 
 . .\build-clean.ps1
 
@@ -58,11 +53,11 @@ if ((Test-Path $commandLinePkg1) -and (Test-Path $commandLinePkg2) -and (Test-Pa
     . .\build-external.ps1 -Configuration $configuration
 }
 
-. .\build-core.ps1 -Configuration $configuration
+. .\build-core.ps1 -Configuration $configuration -BuildEnvironment $buildEnv
 
-. .\build-models.ps1 -Configuration $configuration
+. .\build-models.ps1 -Configuration $configuration -BuildEnvironment $buildEnv
 
-if ($configuration -eq "Release") 
+if ($configuration -eq "Release")
 {
 	# For release builds we clear bin/obj again to ensure that all further builds will use the locally published nugets
     Get-ChildItem .\Core\ -Recurse | Where{$_.FullName -CMatch ".*\\bin$" -and $_.PSIsContainer} | Remove-Item -Recurse -Force -ErrorAction Ignore
@@ -71,28 +66,40 @@ if ($configuration -eq "Release")
     Get-ChildItem .\Models\ -Recurse | Where{$_.FullName -CMatch ".*\\obj$" -and $_.PSIsContainer} | Remove-Item -Recurse -Force -ErrorAction Ignore
 }
 
-. .\build-tools.ps1 -Configuration $configuration -dotnetcodegencsTargetFrameworks $dotnetcodegencsTargetFrameworks
+. .\build-tools.ps1 -Configuration $configuration -dotnetcodegencsTargetFrameworks $dotnetcodegencsTargetFrameworks -BuildEnvironment $buildEnv
 
 if ($configuration -eq "Release") {
-  . .\build-sourcegenerator.ps1
-  . .\build-msbuild.ps1
+  . .\build-sourcegenerator.ps1 -Configuration $configuration -BuildEnvironment $buildEnv
+  . .\build-msbuild.ps1 -Configuration $configuration -BuildEnvironment $buildEnv
 }
 
-# Unit tests # TODO: break this into CORE tests, MODEL tests, CLITESTS 
+# Unit tests # TODO: break this into CORE tests, MODEL tests, CLITESTS
 if ($RunTests) {
-    dotnet restore .\Core\CodegenCS.Tests\CodegenCS.Tests.csproj
-    dotnet build --configuration $configuration .\Core\CodegenCS.Tests\CodegenCS.Tests.csproj
-    dotnet test --configuration $configuration .\Core\CodegenCS.Tests\CodegenCS.Tests.csproj
+    Invoke-DotnetRestore -Project ".\Core\CodegenCS.Tests\CodegenCS.Tests.csproj" -Configuration $configuration
+    Invoke-MSBuildProject -Project ".\Core\CodegenCS.Tests\CodegenCS.Tests.csproj" `
+                          -Arguments @("/t:Build", "/p:Configuration=$configuration", "/verbosity:minimal") `
+                          -BuildEnvironment $buildEnv
+    Invoke-DotnetTestProject -Project ".\Core\CodegenCS.Tests\CodegenCS.Tests.csproj" -Configuration $configuration
 
-    dotnet restore .\Tools\Tests\CodegenCS.Tools.Tests.csproj
-    #dotnet build --configuration $configuration --runtime net8 .\Tools\Tests\CodegenCS.Tools.Tests.csproj # TODO: $dotnetcodegencsTargetFrameworks
-    & $msbuild ".\Tools\Tests\CodegenCS.Tools.Tests.csproj" /t:Restore /t:Build /p:Configuration=$configuration /p:targetFrameworks=net8 # TODO: $dotnetcodegencsTargetFrameworks
-    dotnet test --configuration $configuration /p:targetFrameworks=net8 .\Tools\Tests\CodegenCS.Tools.Tests.csproj
+    # Restore, build and test must all agree on the framework list, otherwise the build
+    # fails with NETSDK1005 "Assets file doesn't have a target for ...".
+    Invoke-DotnetRestore -Project ".\Tools\Tests\CodegenCS.Tools.Tests.csproj" `
+                         -Configuration $configuration `
+                         -TargetFrameworks $testsTargetFrameworks
+    Invoke-MSBuildProject -Project ".\Tools\Tests\CodegenCS.Tools.Tests.csproj" `
+                          -Arguments @("/t:Build", "/p:Configuration=$configuration", "/verbosity:minimal") `
+                          -TargetFrameworks $testsTargetFrameworks `
+                          -BuildEnvironment $buildEnv
+    Invoke-DotnetTestProject -Project ".\Tools\Tests\CodegenCS.Tools.Tests.csproj" `
+                             -Configuration $configuration `
+                             -TargetFrameworks $testsTargetFrameworks
 }
 
-if ($hasNet472) {
-    $env:VSToolsPath="C:\Program Files\Microsoft Visual Studio\2022\Professional\Msbuild\Microsoft\VisualStudio\v17.0"
-    . .\build-visualstudio.ps1 -Configuration $configuration
+# The VSIX projects are the only ones that are not SDK-style: they import
+# Microsoft.VsSDK.targets and generate non-string resources, neither of which the .NET
+# SDK's MSBuild can do. Skip them (loudly) rather than failing the whole build.
+if ($buildEnv.HasNetFramework -and $buildEnv.HasVsMSBuild) {
+    . .\build-visualstudio.ps1 -Configuration $configuration -BuildEnvironment $buildEnv
+} else {
+    Write-Host "Skipping Visual Studio extensions (needs .NET Framework + Visual Studio MSBuild)." -ForegroundColor Yellow
 }
-
-

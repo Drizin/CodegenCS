@@ -1,6 +1,7 @@
 [cmdletbinding()]
 param(
-    [Parameter(Mandatory=$False)][ValidateSet('Release','Debug')][string]$configuration
+    [Parameter(Mandatory=$False)][ValidateSet('Release','Debug')][string]$configuration,
+    [Parameter(Mandatory=$False)]$BuildEnvironment
 )
 
 $ErrorActionPreference="Stop"
@@ -12,11 +13,11 @@ $7z = "C:\Program Files\7-Zip\7z.exe"
 # MSBuild Task (CodegenCS.MSBuild)
 # How to run: .\build-msbuildtask.ps1
 
-. $PSScriptRoot\build-include.ps1
+. $PSScriptRoot\build-common.ps1
+if (-not $BuildEnvironment) { $BuildEnvironment = Get-BuildEnvironment }
 
-$scriptpath = $MyInvocation.MyCommand.Path
-$dir = Split-Path $scriptpath
-Push-Location $dir
+Push-Location $PSScriptRoot
+try {
 
 Remove-Item -Recurse -Force -ErrorAction Ignore "$env:HOMEDRIVE$env:HOMEPATH\.nuget\packages\codegencs.msbuild"
 gci $env:TEMP -r -filter CodegenCS.MSBuild.dll -ErrorAction Ignore | Remove-Item -Force -Recurse -ErrorAction Ignore
@@ -63,16 +64,18 @@ foreach ($snupkg in $snupkgs){
 
 
 
-dotnet restore .\MSBuild\CodegenCS.MSBuild\CodegenCS.MSBuild.csproj
-& $msbuild ".\MSBuild\CodegenCS.MSBuild\CodegenCS.MSBuild.csproj" `
-           /t:Restore /t:Build /t:Pack                                          `
-           /p:PackageOutputPath="..\..\packages-local\"      `
-           /p:Configuration=$configuration                                      `
-           /verbosity:minimal                                                   `
-           /p:IncludeSymbols=true                                  `
-           /p:ContinuousIntegrationBuild=true `
-
-if (! $?) { throw "msbuild failed" }
+Invoke-DotnetRestore -Project ".\MSBuild\CodegenCS.MSBuild\CodegenCS.MSBuild.csproj" -Configuration $configuration
+Invoke-MSBuildProject -Project ".\MSBuild\CodegenCS.MSBuild\CodegenCS.MSBuild.csproj" `
+                      -Arguments @(
+                          "/t:Build"
+                          "/t:Pack"
+                          "/p:PackageOutputPath=..\..\packages-local\"
+                          "/p:Configuration=$configuration"
+                          "/verbosity:minimal"
+                          "/p:IncludeSymbols=true"
+                          "/p:ContinuousIntegrationBuild=true"
+                      ) `
+                      -BuildEnvironment $BuildEnvironment
 
 #if (Test-Path $nugetPE) { & $nugetPE ".\packages-local\CodegenCS.MSBuild.$version.nupkg" }
 if (Test-Path $7z) {
@@ -94,15 +97,17 @@ if (Test-Path $7z) {
 # If task fails due to missing dependencies then fusion++ might help to identify what's missing: C:\ProgramData\chocolatey\lib\fusionplusplus\tools\Fusion++.exe
 
 # Test with SDK-Project using msbuild (.NET Framework)
+# Needs Visual Studio's MSBuild by definition - this leg exists to prove the task works
+# under .NET Framework MSBuild as well as under 'dotnet build' (tested further below).
+if ($BuildEnvironment.HasVsMSBuild) {
 del ..\Samples\MSBuild1\*.g.cs
 del ..\Samples\MSBuild1\*.generated.cs
 #dotnet clean ..\Samples\MSBuild1\MSBuild1.csproj
-dotnet restore ..\Samples\MSBuild1\MSBuild1.csproj
-& $msbuild "..\Samples\MSBuild1\MSBuild1.csproj" `
-           /t:Restore /t:Rebuild                                           `
-           /p:Configuration=$configuration                                      `
-           /verbosity:normal
-if (! $?) { throw "msbuild failed" }
+Invoke-DotnetRestore -Project "..\Samples\MSBuild1\MSBuild1.csproj" -Configuration $configuration
+Invoke-MSBuildProject -Project "..\Samples\MSBuild1\MSBuild1.csproj" `
+                      -Arguments @("/t:Rebuild", "/p:Configuration=$configuration", "/verbosity:normal") `
+                      -Engine VisualStudio `
+                      -BuildEnvironment $BuildEnvironment
 
 Write-Host "------------" -ForegroundColor Yellow
 
@@ -111,18 +116,19 @@ if (-not (gci ..\Samples\MSBuild1\*.g.cs)){ throw "Template failed (classes were
 C:\ProgramData\chocolatey\lib\dnspyex\tools\dnSpy.Console.exe ..\Samples\MSBuild1\bin\$configuration\net8.0\MSBuild1.dll -t MyFirstClass
 if (! $?) { throw "Template failed (classes were not added to the compilation)" }
 #C:\ProgramData\chocolatey\lib\dnspyex\tools\dnSpy.exe ..\Samples\MSBuild1\bin\$configuration\net8.0\MSBuild1.dll
+} else {
+    Write-Host "Skipping the .NET Framework MSBuild leg of the MSBuild1 sample (no Visual Studio MSBuild)." -ForegroundColor Yellow
+}
 
 
 # Test with SDK-Project using dotnet build (.NET Core)
 del ..\Samples\MSBuild1\*.g.cs
 del ..\Samples\MSBuild1\*.generated.cs
 #dotnet clean ..\Samples\MSBuild1\MSBuild1.csproj
-dotnet restore ..\Samples\MSBuild1\MSBuild1.csproj
-& dotnet build "..\Samples\MSBuild1\MSBuild1.csproj" `
-           /t:Restore /t:Rebuild                                           `
-           /p:Configuration=$configuration                                      `
-           /verbosity:normal
-if (! $?) { throw "msbuild failed" }
+Invoke-DotnetRestore -Project "..\Samples\MSBuild1\MSBuild1.csproj" -Configuration $configuration
+Invoke-MSBuildProject -Project "..\Samples\MSBuild1\MSBuild1.csproj" `
+                      -Arguments @("/t:Rebuild", "/p:Configuration=$configuration", "/verbosity:normal") `
+                      -BuildEnvironment $BuildEnvironment
 
 Write-Host "------------" -ForegroundColor Yellow
 
@@ -137,16 +143,20 @@ if (! $?) { throw "Template failed (classes were not added to the compilation)" 
 
 
 # Test with non-SDK-Project (Microsoft Framework Web Application) using msbuild (.NET Framework)
+# This one is genuinely VS-only: the project is not SDK-style, so 'dotnet msbuild' cannot
+# build it (hence the "doesnt work" note at the end of this file) and nuget.exe - not
+# 'dotnet restore' - has to do the restore.
+if ($BuildEnvironment.HasVsMSBuild) {
 del ..\Samples\MSBuild2\*.g.cs
 del ..\Samples\MSBuild2\*.generated.cs
 #dotnet clean ..\Samples\MSBuild2\WebApplication.csproj
 #dotnet restore ..\Samples\MSBuild2\WebApplication.csproj
-& .\nuget.exe restore -PackagesDirectory .\packages ..\Samples\MSBuild2\WebApplication.csproj 
-& $msbuild "..\Samples\MSBuild2\WebApplication.csproj" `
-           /t:Restore /t:Rebuild                                           `
-           /p:Configuration=$configuration                                      `
-           /verbosity:normal
-if (! $?) { throw "msbuild failed" }
+& .\nuget.exe restore -PackagesDirectory .\packages ..\Samples\MSBuild2\WebApplication.csproj
+if ($LASTEXITCODE -ne 0) { throw "nuget restore of the MSBuild2 sample failed with exit code $LASTEXITCODE." }
+Invoke-MSBuildProject -Project "..\Samples\MSBuild2\WebApplication.csproj" `
+                      -Arguments @("/t:Rebuild", "/p:Configuration=$configuration", "/verbosity:normal") `
+                      -Engine VisualStudio `
+                      -BuildEnvironment $BuildEnvironment
 
 Write-Host "------------" -ForegroundColor Yellow
 
@@ -155,10 +165,15 @@ if (-not (gci ..\Samples\MSBuild2\*.g.cs)){ throw "Template failed (classes were
 C:\ProgramData\chocolatey\lib\dnspyex\tools\dnSpy.Console.exe ..\Samples\MSBuild2\bin\WebApplication.dll -t MyFirstClass
 if (! $?) { throw "Template failed (classes were not added to the compilation)" }
 #C:\ProgramData\chocolatey\lib\dnspyex\tools\dnSpy.exe ..\Samples\MSBuild2\bin\WebApplication.dll
+} else {
+    Write-Host "Skipping the non-SDK WebApplication sample (needs Visual Studio MSBuild)." -ForegroundColor Yellow
+}
 
 
 # Test with non-SDK-Project (Microsoft Framework Web Application) using dotnet build (.NET Core) - doesnt work
 
 
-Pop-Location
+} finally {
+    Pop-Location
+}
 

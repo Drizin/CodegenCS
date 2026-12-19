@@ -10,7 +10,9 @@ Everything builds from `src/` — the solution is `src/CodegenCS.sln`.
 
 ## Build & test
 
-All build scripts are PowerShell under `src/`, and **must be run from `src/`** (they `Push-Location` to their own directory but dot-source `.\build-include.ps1` relative to the CWD). They invoke `msbuild.exe` directly (located by probing VS install paths in `build-include.ps1`), not `dotnet build`, because several projects (VS extensions, MSBuild task) are not SDK-style/netcore-buildable.
+All build scripts are PowerShell under `src/`. They build with **`dotnet msbuild`** by default; Visual Studio's `msbuild.exe` is required only for the two legacy VSIX projects (`VS2019Extension`, `VS2022Extension`), which import `Microsoft.VsSDK.targets` and generate non-string resources. Everything else — including the `net472` projects — is SDK-style and builds with the .NET SDK alone. When no VS MSBuild is found the VSIX leg is skipped with a notice rather than failing.
+
+Shared logic lives in `src/build-common.ps1`, which defines **functions only** (dot-sourcing it has no side effects). `build.ps1` dot-sources it once, calls `Get-BuildEnvironment`, and passes the result to each `build-*.ps1` as a `-BuildEnvironment` parameter. Use `Invoke-DotnetRestore` / `Invoke-MSBuildProject` / `Invoke-DotnetTestProject` rather than calling `dotnet` directly — they throw on non-zero exit codes, which `$?` does not reliably report (it does not propagate out of a script block, so the old `if (! $?) { throw }` idiom could pass over a failed project).
 
 ```powershell
 cd src
@@ -23,7 +25,9 @@ cd src
 .\build-clean.ps1                  # nukes all bin/obj, packages-local, and ~/.nuget/packages/codegencs*
 ```
 
-**Configuration defaults are surprising:** when `-configuration` is not passed, the scripts do `if (Test-Path "Release.snk") { Release } else { Debug }`. `src/release.snk` is committed and Windows paths are case-insensitive, so **the default is Release**. Pass `-configuration Debug` explicitly for day-to-day work.
+**The default configuration depends on whether you hold the signing key:** with no `-configuration`, the scripts do `if (Test-Path "Release.snk") { Release } else { Debug }`. `src/release.snk` is gitignored (`.gitignore:339`) and only `debug.snk` is committed, so a maintainer who has the release key defaults to Release and a fresh clone defaults to Debug. That is deliberate.
+
+**Target frameworks come from the machine, not from hardcoded lists.** `Get-TargetFrameworks` in `build-common.ps1` decides: Release *forces* every in-support release (`$script:ActiveDotnetReleases`, currently 10 and 11) and throws if a runtime is missing, so a release can never silently cover less; Debug is best-effort and uses the newest runtime present. `net472` is added only for projects that have such a leg and only when the machine can build it. Monikers must be written `net10.0`, never `net10` — NuGet reads the bare two-digit form as .NETFramework 1.0 (the legacy `net11`/`net20`/`net45` spelling) and restore fails with NU1202.
 
 Tests are NUnit (`nunit` 4.x + `NUnit3TestAdapter`, with `Assert = NUnit.Framework.Legacy.ClassicAssert` aliased in the base classes):
 
@@ -47,6 +51,8 @@ Nearly every `.csproj` has a `<Choose>` block that changes how it references the
 
 - **Debug** → `ProjectReference` to the sibling projects, signed with `debug.snk`.
 - **Release** → `PackageReference` to published `CodegenCS.*` versions, signed with `release.snk`, resolved from `src/packages-local/` first (see `src/NuGet.config`).
+
+Because the reference *kind* is chosen by `Configuration`, **restore is configuration-sensitive here**: a bare `dotnet restore` resolves the Debug (ProjectReference) graph, and a subsequent Release build then fails against that assets file with errors like `CS0234: The type or namespace name 'Utils' does not exist`. Always restore with `/p:Configuration=<cfg>` — `Invoke-DotnetRestore` requires it for exactly this reason.
 
 So a Release build consumes the nupkgs that earlier steps of `build.ps1` just produced into `packages-local/`. `build.ps1` deliberately wipes `Core/`+`Models/` `bin`/`obj` mid-run in Release so downstream projects pick up the nugets rather than stale project output. Consequence: **bumping a `<Version>` requires updating the matching `PackageReference` versions in the `Otherwise` branches of every consumer**, or Release builds resolve the old package. Versions are per-project and currently drift (Core 3.5.0, Runtime/MSBuild/SourceGenerator 3.5.2, Runtime.VisualStudio 3.1.3).
 

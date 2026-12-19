@@ -26,7 +26,11 @@
   <Choose>
     <When Condition="'$(Configuration)' == 'Debug'">
       <PropertyGroup>
-        <TargetFrameworks>net$(NETCoreAppMaximumVersion)</TargetFrameworks>
+        <!-- Conditional so the build scripts can supply the list. They pass it as an
+             environment property, which is the only form that survives both msbuild.exe
+             and 'dotnet msbuild' - see Invoke-MSBuildProject in build-common.ps1.
+             This default is what you get from the IDE or a plain 'dotnet build'. -->
+        <TargetFrameworks Condition="'$(TargetFrameworks)' == ''">net$(NETCoreAppMaximumVersion)</TargetFrameworks>
         <SignAssembly>True</SignAssembly>
         <AssemblyOriginatorKeyFile>..\..\debug.snk</AssemblyOriginatorKeyFile>
       </PropertyGroup>
@@ -38,7 +42,10 @@
     </When>
     <Otherwise>
       <PropertyGroup>
-        <TargetFrameworks>net6.0;net7.0;net8.0</TargetFrameworks>
+        <!-- build.ps1 normally supplies this and enforces that every in-support .NET
+             release is covered. Kept as a default for IDE / plain 'dotnet build'.
+             A .NET tool cannot be packed for .NET Framework, so there is no net472 leg. -->
+        <TargetFrameworks Condition="'$(TargetFrameworks)' == ''">net10.0;net11.0</TargetFrameworks>
         <SignAssembly>True</SignAssembly>
         <AssemblyOriginatorKeyFile>..\..\release.snk</AssemblyOriginatorKeyFile>
       </PropertyGroup>

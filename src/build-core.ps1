@@ -1,6 +1,7 @@
 [cmdletbinding()]
 param(
-    [Parameter(Mandatory=$False)][ValidateSet('Release','Debug')][string]$configuration
+    [Parameter(Mandatory=$False)][ValidateSet('Release','Debug')][string]$configuration,
+    [Parameter(Mandatory=$False)]$BuildEnvironment
 )
 
 # How to run:
@@ -8,67 +9,48 @@ param(
 # or
 # .\build-core.ps1 -configuration Debug
 
+$ErrorActionPreference = "Stop"
 
-. .\build-include.ps1
+. $PSScriptRoot\build-common.ps1
+# Supplied by build.ps1; probed here too so this script still works on its own.
+if (-not $BuildEnvironment) { $BuildEnvironment = Get-BuildEnvironment }
 
-$scriptpath = $MyInvocation.MyCommand.Path
-$dir = Split-Path $scriptpath
-Push-Location $dir
-
-if (-not $PSBoundParameters.ContainsKey('configuration'))
-{
-	if (Test-Path Release.snk) { $configuration = "Release"; } else { $configuration = "Debug"; }
-}
-Write-Host "Using configuration $configuration..." -ForegroundColor Yellow
-
+Push-Location $PSScriptRoot
 
 try {
 
+    if (-not $PSBoundParameters.ContainsKey('configuration'))
+    {
+        if (Test-Path Release.snk) { $configuration = "Release"; } else { $configuration = "Debug"; }
+    }
+    Write-Host "Using configuration $configuration..." -ForegroundColor Yellow
 
-	# CodegenCS.Core + nupkg/snupkg
-	dotnet restore ".\Core\CodegenCS\CodegenCS.Core.csproj"
-	& $msbuild ".\Core\CodegenCS\CodegenCS.Core.csproj" `
-			   /t:Restore /t:Build /t:Pack `
-			   /p:PackageOutputPath="..\..\packages-local\" `
-			   /p:Configuration=$configuration `
-			   /p:IncludeSymbols=true `
-			   /verbosity:minimal `
-			   /p:ContinuousIntegrationBuild=true
-	if (! $?) { throw "msbuild failed" }
-			   
+    # All netstandard2.0, all packed the same way.
+    $projects = @(
+        ".\Core\CodegenCS\CodegenCS.Core.csproj"
+        ".\Core\CodegenCS.Models\CodegenCS.Models.csproj"
+        ".\Core\CodegenCS.Runtime\CodegenCS.Runtime.csproj"
+        ".\Core\CodegenCS.DotNet\CodegenCS.DotNet.csproj"
+    )
 
-	# CodegenCS.Models + nupkg/snupkg
-	dotnet restore ".\Core\CodegenCS.Models\CodegenCS.Models.csproj"
-	& $msbuild ".\Core\CodegenCS.Models\CodegenCS.Models.csproj" `
-			   /t:Restore /t:Build /t:Pack `
-			   /p:PackageOutputPath="..\..\packages-local\" `
-			   /p:Configuration=$configuration `
-			   /p:IncludeSymbols=true `
-			   /verbosity:minimal `
-			   /p:ContinuousIntegrationBuild=true
-	if (! $?) { throw "msbuild failed" }
+    foreach ($project in $projects) {
+        # Restore in its own invocation: MSBuild evaluates a project before Restore writes
+        # project.assets.json, so combining /t:Restore with /t:Build in one invocation can
+        # build against a stale evaluation.
+        Invoke-DotnetRestore -Project $project -Configuration $configuration
 
-	# CodegenCS.Runtime + nupkg/snupkg
-	dotnet restore ".\Core\CodegenCS.Runtime\CodegenCS.Runtime.csproj"
-	& $msbuild ".\Core\CodegenCS.Runtime\CodegenCS.Runtime.csproj"                          `
-			   /t:Restore /t:Build /t:Pack                             `
-			   /p:PackageOutputPath="..\..\packages-local\"               `
-			   /p:Configuration=$configuration                         `
-			   /p:IncludeSymbols=true                                  `
-			   /verbosity:minimal                                      `
-			   /p:ContinuousIntegrationBuild=true
-	if (! $?) { throw "msbuild failed" }
-
-	# CodegenCS.DotNet + nupkg/snupkg
-	dotnet restore ".\Core\CodegenCS.DotNet\CodegenCS.DotNet.csproj"
-	& $msbuild ".\Core\CodegenCS.DotNet\CodegenCS.DotNet.csproj" `
-			   /t:Restore /t:Build /t:Pack `
-			   /p:PackageOutputPath="..\..\packages-local\" `
-			   /p:Configuration=$configuration `
-			   /p:IncludeSymbols=true `
-			   /verbosity:minimal `
-			   /p:ContinuousIntegrationBuild=true
-	if (! $?) { throw "msbuild failed" }
+        Invoke-MSBuildProject -Project $project `
+                              -Arguments @(
+                                  "/t:Build"
+                                  "/t:Pack"
+                                  "/p:PackageOutputPath=..\..\packages-local\"
+                                  "/p:Configuration=$configuration"
+                                  "/p:IncludeSymbols=true"
+                                  "/verbosity:minimal"
+                                  "/p:ContinuousIntegrationBuild=true"
+                              ) `
+                              -BuildEnvironment $BuildEnvironment
+    }
 
 } finally {
     Pop-Location
