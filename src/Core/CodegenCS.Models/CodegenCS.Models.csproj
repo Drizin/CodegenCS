@@ -55,7 +55,7 @@
 
 
   <ItemGroup>
-    <PackageReference Include="NJsonSchema" Version="11.0.0" />
+    <PackageReference Include="NJsonSchema" Version="11.6.2" />
   </ItemGroup>
 
 </Project>

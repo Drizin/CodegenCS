@@ -38,10 +38,10 @@ mkdir .\ExternalSymbolsToEmbed -EA Ignore | Out-Null
 $snupkgs = @(
     "interpolatedcolorconsole.1.0.3.snupkg",
     "newtonsoft.json.13.0.3.snupkg",
-    "nswag.core.14.0.7.snupkg",
-    "nswag.core.yaml.14.0.7.snupkg",
-    "njsonschema.11.0.0.snupkg",
-    "njsonschema.annotations.11.0.0.snupkg"
+    "nswag.core.14.8.0.snupkg",
+    "nswag.core.yaml.14.8.0.snupkg",
+    "njsonschema.11.6.2.snupkg",
+    "njsonschema.annotations.11.6.2.snupkg"
 )
 
 foreach ($snupkg in $snupkgs){

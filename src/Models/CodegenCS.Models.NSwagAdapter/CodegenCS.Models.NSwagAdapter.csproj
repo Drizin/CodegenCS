@@ -45,13 +45,17 @@
   <ItemGroup>
     <!--<None Include="NuGetReadMe.md" Pack="true" PackagePath="\" />-->
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-    <PackageReference Include="NJsonSchema" Version="11.0.0" />
-    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="8.0.0">
+    <PackageReference Include="NJsonSchema" Version="11.6.2" />
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.405">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="NSwag.Core" Version="14.0.7" />
-    <PackageReference Include="NSwag.Core.Yaml" Version="14.0.7" />
+    <PackageReference Include="NSwag.Core" Version="14.8.0" />
+    <PackageReference Include="NSwag.Core.Yaml" Version="14.8.0" />
+    <!-- NSwag.Core.Yaml -> NJsonSchema.Yaml still asks for YamlDotNet 16.3.0, which is
+         affected by CVE-2026-142212 (stack exhaustion on recursive node hashing).
+         Pinned forward to the patched 18.1.2 until NJsonSchema.Yaml moves. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <Choose>

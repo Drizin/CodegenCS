@@ -52,6 +52,19 @@ So a Release build consumes the nupkgs that earlier steps of `build.ps1` just pr
 
 Libraries target `netstandard2.0` only; `dotnet-codegencs` is the only multi-target project (`net6.0;net7.0;net8.0` in Release, `net$(NETCoreAppMaximumVersion)` in Debug); VS extensions are `net472`.
 
+## Bumping a third-party dependency version
+
+A dependency version is written in up to **four** places, and `CodegenCS.MSBuild` / `CodegenCS.SourceGenerator` silently break if you only change the first:
+
+1. The `<PackageReference ... Version="x">` itself.
+2. Hardcoded NuGet-cache paths in those two csprojs — `<None Include="$(PkgNewtonsoft_Json)\..\..\njsonschema\11.6.2\lib\netstandard2.0\NJsonSchema.dll" Pack="true" ...>` (what gets packed into `tasks/` and `analyzers/dotnet/cs`) and the matching `<TargetPathWithTargetPlatformMoniker Include="$(USERPROFILE)\.nuget\packages\njsonschema\11.6.2\...">` entries.
+3. Hardcoded `ExternalSymbolsToEmbed\<pkg>.<version>\lib\...` PDB paths in the same two csprojs.
+4. The `$snupkgs` array in `build-msbuild.ps1` and `build-sourcegenerator.ps1`, which downloads `<pkg>.<version>.snupkg` from the nuget CDN.
+
+Analyzers/tasks can't carry ordinary package references, which is why these dependencies are hand-copied rather than resolved — see the comment in those build scripts. Note the hand-copied list is already incomplete (`YamlDotNet` and `Namotion.Reflection` are referenced but never packed), so the YAML path in the MSBuild task and source generator would fail at runtime if a template used it.
+
+To audit dependencies: `dotnet list <proj> package --vulnerable --include-transitive` per project — a solution-wide run aborts on `VS2022Extension` before printing results. `dotnet nuget why <proj> <package>` traces which direct reference pins a transitive low.
+
 ## Architecture
 
 ### Core: `src/Core/`

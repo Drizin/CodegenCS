@@ -61,6 +61,12 @@
     <PackageReference Include="Microsoft.VisualStudio.Shell.15.0" Version="16.0.28729" />
     <PackageReference Include="Microsoft.VisualStudio.Shell.Interop" Version="16.10.31320.204" />
     <PackageReference Include="Microsoft.VisualStudio.Threading" Version="16.0.102" />
+    <!-- The VS SDK 16.0 baseline drags in Newtonsoft.Json 9.0.1 (CVE-2024-21907, via
+         StreamJsonRpc 1.5.43) and System.Net.Http 4.3.3 (CVE-2018-8292). Neither is used
+         directly here; pinned forward to the patched versions. 13.0.3 also matches what
+         the rest of the toolkit uses and what VS 2019+ actually loads at runtime. -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="System.Net.Http" Version="4.3.4" />
   </ItemGroup>
 
 </Project>
