@@ -20,6 +20,27 @@ $script:ActiveDotnetReleases = @(10, 11)
 $script:MinimumNetFrameworkRelease = 461814
 
 
+function Get-PackageVersion {
+<#
+.SYNOPSIS
+    Reads the single <Version> that all packages in this repo share.
+.DESCRIPTION
+    Every project inherits its version from <Version> in Directory.build.props - the
+    packages are one product released together, so they version in lockstep. Scripts that
+    need the version (to name a .nupkg, for instance) read it from there instead of
+    hardcoding it, so bumping stays a one-line change.
+#>
+    [CmdletBinding()]
+    param([string]$PropsPath = (Join-Path $PSScriptRoot 'Directory.build.props'))
+
+    if (-not (Test-Path $PropsPath)) { throw "Cannot find $PropsPath to read the package version from." }
+    $version = ([xml](Get-Content $PropsPath -Raw)).Project.PropertyGroup.Version |
+               Where-Object { $_ } | Select-Object -First 1
+    if (-not $version) { throw "No <Version> element found in $PropsPath." }
+    return ([string]$version).Trim()
+}
+
+
 function Get-BuildEnvironment {
 <#
 .SYNOPSIS

@@ -8,7 +8,6 @@
     <Description>This is a Model Adapter that allows CodegenCS templates to read OpenAPI models (JSON or YAML format) using NSWag</Description>
     <Copyright>Rick Drizin</Copyright>
     <Company>Rick Drizin</Company>
-    <Version>3.5.0</Version>
     <DocumentationFile>CodegenCS.Models.NSwagAdapter.xml</DocumentationFile>
     <PackageTags>code generation;code generator;templating;codegencs</PackageTags>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
@@ -52,10 +51,14 @@
     </PackageReference>
     <PackageReference Include="NSwag.Core" Version="14.8.0" />
     <PackageReference Include="NSwag.Core.Yaml" Version="14.8.0" />
-    <!-- NSwag.Core.Yaml -> NJsonSchema.Yaml still asks for YamlDotNet 16.3.0, which is
-         affected by CVE-2026-142212 (stack exhaustion on recursive node hashing).
-         Pinned forward to the patched 18.1.2 until NJsonSchema.Yaml moves. -->
-    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+    <!-- NOTE: NSwag.Core.Yaml -> NJsonSchema.Yaml floors YamlDotNet at 16.3.0, which is
+         affected by CVE-2026-142212 (a DoS: stack exhaustion on recursive node hashing).
+         Deliberately NOT pinned forward here: raising it to 18.1.2 would cross two majors
+         beyond what NJsonSchema.Yaml was compiled against and force that on every consumer
+         of this library. dotnet-codegencs pins it instead - it bundles its whole dependency
+         closure, so the tool ships the patched version with no consumer-visible dependency.
+         Consumers of this package who parse untrusted YAML should pin YamlDotNet >= 18.1.2
+         themselves; drop that advice once NJsonSchema.Yaml moves past 18.1.2. -->
   </ItemGroup>
 
   <Choose>
@@ -67,8 +70,8 @@
     </When>
     <Otherwise>
       <ItemGroup>
-        <PackageReference Include="CodegenCS.Core" Version="3.5.0" />
-		<PackageReference Include="CodegenCS.Models" Version="3.5.0" />
+        <PackageReference Include="CodegenCS.Core" Version="$(Version)" />
+		<PackageReference Include="CodegenCS.Models" Version="$(Version)" />
       </ItemGroup>
     </Otherwise>
   </Choose>

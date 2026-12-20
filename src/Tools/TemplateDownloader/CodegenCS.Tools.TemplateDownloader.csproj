@@ -9,7 +9,6 @@
     <Description>Downloads CodegenCS Templates from http/https/git sources</Description>
     <Copyright>Rick Drizin</Copyright>
     <Company>Rick Drizin</Company>
-    <Version>3.5.0</Version>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageOutputPath>..\..\packages-local\</PackageOutputPath>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
@@ -68,8 +67,8 @@
     </When>
     <Otherwise>
       <ItemGroup>
-        <PackageReference Include="CodegenCS.Core" Version="3.5.0" />
-        <PackageReference Include="CodegenCS.Runtime" Version="3.5.2" />
+        <PackageReference Include="CodegenCS.Core" Version="$(Version)" />
+        <PackageReference Include="CodegenCS.Runtime" Version="$(Version)" />
       </ItemGroup>
     </Otherwise>
   </Choose>

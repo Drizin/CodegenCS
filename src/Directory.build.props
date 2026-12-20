@@ -1,5 +1,21 @@
 <Project>
  <PropertyGroup>
    <Deterministic>true</Deterministic>
+   <!--
+     Single version for every package in this repo - they are one product, built and
+     released together by build.ps1, so they version in lockstep (as NSwag, NJsonSchema,
+     Roslyn, MassTransit and Microsoft.Extensions.* all do for their own families).
+     Bumping here is the ONLY place a version needs to change: the Release-configuration
+     PackageReferences between these projects use Version="$(Version)", and the build
+     scripts read this value via Get-PackageVersion in build-common.ps1.
+
+     4.0.0: dotnet-codegencs dropped the out-of-support net6.0/net7.0/net8.0 targets and
+     now requires .NET 10+. The netstandard2.0 libraries are NOT more restrictive than
+     3.5.x - they carry the major only to stay in lockstep.
+
+     NOTE: this does not reach src\External\command-line-api, which has its own
+     Directory.Build.props and therefore keeps its own version.
+   -->
+   <Version>4.0.0</Version>
  </PropertyGroup>
 </Project>

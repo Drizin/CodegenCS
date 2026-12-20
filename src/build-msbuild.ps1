@@ -6,7 +6,6 @@ param(
 
 $ErrorActionPreference="Stop"
 
-$version = "3.5.2"
 $nugetPE = "C:\ProgramData\chocolatey\bin\NuGetPackageExplorer.exe"
 $7z = "C:\Program Files\7-Zip\7z.exe"
 
@@ -15,6 +14,10 @@ $7z = "C:\Program Files\7-Zip\7z.exe"
 
 . $PSScriptRoot\build-common.ps1
 if (-not $BuildEnvironment) { $BuildEnvironment = Get-BuildEnvironment }
+
+# Shared by every package in the repo - read from Directory.build.props rather than
+# hardcoded, so a version bump stays a one-line change.
+$version = Get-PackageVersion
 
 Push-Location $PSScriptRoot
 try {
