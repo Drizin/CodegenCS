@@ -1291,7 +1291,13 @@ Besides that, I've always had some bad experiences with T4 templates (including 
 
 # Stargazers over time
 
-[![Star History Chart](https://api.star-history.com/svg?repos=Drizin/CodegenCS&type=Date)](https://star-history.com/#Drizin/CodegenCS&Date)
+<a href="https://www.star-history.com/#Drizin/CodegenCS&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Drizin/CodegenCS&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Drizin/CodegenCS&type=Date" />
+    <img alt="CodegenCS star history chart" src="https://api.star-history.com/svg?repos=Drizin/CodegenCS&type=Date" />
+  </picture>
+</a>
 
 # License
 MIT License
